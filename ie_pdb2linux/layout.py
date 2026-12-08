@@ -21,6 +21,11 @@ Main differences handled (MSVC -> Itanium):
 from .model import Prim, Pointer, MemberPointer, Array, Func, Enum, Udt
 
 
+def cap(a, pack):
+    """#pragma pack caps the alignment of members, bases and the vptr."""
+    return min(a, pack) if pack else a
+
+
 def align_up(x, a):
     return (x + a - 1) // a * a if a > 1 else x
 
@@ -239,7 +244,7 @@ class Abi:
         order = ([primary] if primary else []) + [b for b in nv_bases if b is not primary]
         if primary is None and u.own_vfptr:
             fields.append(Field("vptr", "__vftable", None, 0, 8))
-            size, align = 8, 8
+            size, align = 8, cap(8, pack)
         empty_at_zero = False
         for b in order:
             bl = self.layout(b.type)
@@ -250,24 +255,24 @@ class Abi:
                 else:
                     size = off + 1
                 fields.append(Field("base", b.type.name, b.type, off, bl.nvsize))
-                align = max(align, bl.nvalign)
+                align = max(align, cap(bl.nvalign, pack))
                 continue
-            off = align_up(size, bl.nvalign)
+            off = align_up(size, cap(bl.nvalign, pack))
             fields.append(Field("base", b.type.name, b.type, off, bl.nvsize))
             size = off + bl.nvsize
-            align = max(align, bl.nvalign)
+            align = max(align, cap(bl.nvalign, pack))
         if u.has_vbptr and not any(getattr(b.type, "has_vbptr", False) for b in nv_bases):
-            off = align_up(size, 8)
+            off = align_up(size, cap(8, pack))
             fields.append(Field("vbptr", "__vbtable", None, off, 8))
-            size, align = off + 8, max(align, 8)
+            size, align = off + 8, max(align, cap(8, pack))
         size, align = self._members(u, fields, size, align, pack, msvc=True)
         nvsize, nvalign = align_up(size, align), align
         size = nvsize
         for b in all_vbases:
             bl = self.layout(b.type)
-            off = align_up(size, bl.nvalign)
+            off = align_up(size, cap(bl.nvalign, pack))
             fields.append(Field("vbase", b.type.name, b.type, off, bl.nvsize))
-            size, align = off + bl.nvsize, max(align, bl.nvalign)
+            size, align = off + bl.nvsize, max(align, cap(bl.nvalign, pack))
         size = align_up(max(size, 1), align)
         return Layout(size, align, size, nvsize, nvalign, fields)
 
@@ -282,24 +287,25 @@ class Abi:
             bl = self.layout(primary.type)
             fields.append(Field("base", primary.type.name, primary.type, 0, bl.nvsize))
             dsize = size = bl.nvsize
-            align = bl.nvalign
+            align = cap(bl.nvalign, pack)
         elif self.is_dynamic(u):
             fields.append(Field("vptr", "__vftable", None, 0, 8))
-            dsize = size = align = 8
+            dsize = size = 8
+            align = cap(8, pack)
         for b in nv_bases:
             if b is primary:
                 continue
             bl = self.layout(b.type)
             if self.is_empty(b.type):
                 fields.append(Field("base", b.type.name, b.type, 0, 0))
-                align = max(align, bl.nvalign)
+                align = max(align, cap(bl.nvalign, pack))
                 size = max(size, 1)
                 continue
-            off = align_up(dsize, bl.nvalign)
+            off = align_up(dsize, cap(bl.nvalign, pack))
             fields.append(Field("base", b.type.name, b.type, off, bl.nvsize))
             dsize = off + bl.nvsize
             size = max(size, dsize)
-            align = max(align, bl.nvalign)
+            align = max(align, cap(bl.nvalign, pack))
         dsize, align = self._members(u, fields, dsize, align, pack, msvc=False)
         size = max(size, dsize)
         if self.is_pod(u):
@@ -314,11 +320,11 @@ class Abi:
                 if self.is_empty(vb):
                     fields.append(Field("vbase", vb.name, vb, 0, 0))
                     continue
-                off = align_up(dsize, bl.nvalign)
+                off = align_up(dsize, cap(bl.nvalign, pack))
                 fields.append(Field("vbase", vb.name, vb, off, bl.nvsize))
                 dsize = off + bl.nvsize
                 size = max(size, dsize)
-                align = max(align, bl.nvalign)
+                align = max(align, cap(bl.nvalign, pack))
         size = align_up(max(size, dsize, 1), align)
         # nvsize is the char-rounded data size of the non-virtual part
         if nvsize == 0 and not u.members and not u.bases and not self.is_dynamic(u):
