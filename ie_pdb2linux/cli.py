@@ -24,6 +24,13 @@ from .convert import Converter
 from .emit import Emitter, write_header
 
 
+def plausible(seen, align):
+    """Drop sizes that cannot be a sizeof of this class (not a multiple of
+    its alignment): the mov before operator new then belonged to another
+    allocation."""
+    return {sz: k for sz, k in seen.items() if align <= 1 or sz % align == 0}
+
+
 def classify(computed, seen):
     """seen: {size: "vtable"|"ctor"} from the binary.
     ok: computed size observed. larger: only larger sizes, all from
@@ -95,6 +102,7 @@ def main(argv=None):
         ok = bad = 0
         for r in results:
             s = sizes.get(r.udt.name.replace(" ", "")) if sizes else None
+            s = plausible(s, r.linux.align) if s else None
             if s:
                 c = classify(r.linux.size, s)
                 if c == "ok":
@@ -187,7 +195,8 @@ def write_report(path, meta, results, sizes, ts, model):
         for ti, (k, e) in list(ts.unparsed.items())[:20]:
             L.append("  0x%x leaf 0x%x: %s" % (ti, k, e))
         L.append("")
-    bad = [r for r in results if not r.msvc_ok and not r.udt.incomplete]
+    bad = [r for r in results if not r.msvc_ok and not r.udt.incomplete
+           and not r.udt.name.startswith("$")]   # compiler-generated RTTI helpers
     L.append("Classes where the MSVC model does not reproduce the PDB (Linux layout unverified): %d"
              % len(bad))
     for r in bad:
@@ -197,6 +206,7 @@ def write_report(path, meta, results, sizes, ts, model):
         groups = {"ok": [], "diff": [], "larger": []}
         for r in results:
             s = sizes.get(r.udt.name.replace(" ", ""))
+            s = plausible(s, r.linux.align) if s else None
             if s:
                 groups[classify(r.linux.size, s)].append((r, s))
         L.append("Linux binary check (sizes passed to operator new): %d match, %d differ, "

@@ -170,7 +170,9 @@ class Emitter:
                 notes.append("explicit alignment %d" % r.forced_align)
             ls = self.linux_sizes.get(u.name.replace(" ", ""))
             if ls:
-                from .cli import classify, fmt_seen
+                from .cli import classify, fmt_seen, plausible
+                ls = plausible(ls, lay.align)
+            if ls:
                 entry["binary_sizes"] = sorted(ls)
                 c = classify(lay.size, ls)
                 if c == "diff":
