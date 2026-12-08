@@ -30,11 +30,20 @@ public class IEPdb2LinuxImport extends GhidraScript {
 
     @Override
     protected void run() throws Exception {
-        File f = askFile("types.json from ie-pdb2linux", "Import");
+        // Headless: analyzeHeadless ... -postScript IEPdb2LinuxImport.java types.json [this|nothis] [Type ...]
+        String[] args = getScriptArgs();
+        File f;
+        boolean applyThis;
+        if (args.length > 0) {
+            f = new File(args[0]);
+            applyThis = args.length < 2 || !"nothis".equals(args[1]);
+        }
+        else {
+            f = askFile("types.json from ie-pdb2linux", "Import");
+            applyThis = askYesNo("ie-pdb2linux", "Also set the type of explicit 'this' parameters?");
+        }
         String text = new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
         Map<String, Object> doc = obj(new Json(text).parse());
-        boolean applyThis = askYesNo("ie-pdb2linux",
-            "Also set the type of 'this' parameters and vtable pointers?");
         dtm = currentProgram.getDataTypeManager();
         int tx = dtm.startTransaction("ie-pdb2linux import");
         boolean ok = false;
@@ -48,6 +57,26 @@ public class IEPdb2LinuxImport extends GhidraScript {
             dtm.endTransaction(tx, ok);
         }
         println("ie-pdb2linux: " + byName.size() + " types imported, " + warnings + " warnings");
+        for (int i = 2; i < args.length; i++) {
+            describe(args[i]);
+        }
+    }
+
+    /** Print a structure's size and components (used by headless checks). */
+    private void describe(String name) {
+        DataType dt = byName.get(name);
+        if (!(dt instanceof Composite)) {
+            println("CHECK " + name + ": not found");
+            return;
+        }
+        Composite c = (Composite) dt;
+        println("CHECK " + name + " " + dt.getCategoryPath() + " size=0x" +
+            Integer.toHexString(dt.getLength()) + " components=" + c.getNumDefinedComponents());
+        for (DataTypeComponent comp : c.getDefinedComponents()) {
+            println("CHECK   +0x" + Integer.toHexString(comp.getOffset()) + " " +
+                comp.getFieldName() + " : " + comp.getDataType().getDisplayName() +
+                " (" + comp.getLength() + ")");
+        }
     }
 
     // ------------------------------------------------------------- import
