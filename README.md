@@ -49,6 +49,7 @@ This writes:
 |---|---|
 | `out/types.json` | every struct/class/union with Linux offsets, enums, and the vtables read from your binary |
 | `out/types.h` | the same layouts as a C header with explicit padding and size asserts |
+| `out/offset-diff.txt` | per class, every member whose offset moves between Windows and Linux (handy when porting Windows offsets) |
 | `out/report.txt` | what was checked: classes the model could not verify, size checks against the binary, types whose size changed |
 
 Then in Ghidra:

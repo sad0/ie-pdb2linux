@@ -121,13 +121,39 @@ def main(argv=None):
     doc = em.write_json(os.path.join(a.out, "types.json"), meta)
     write_header(doc, os.path.join(a.out, "types.h"))
     write_report(os.path.join(a.out, "report.txt"), meta, results, sizes, ts, model)
+    write_offset_diff(os.path.join(a.out, "offset-diff.txt"), results)
     unverified = sum(1 for r in results if not r.msvc_ok and not r.udt.incomplete)
-    print("Wrote %s/types.json, types.h, report.txt (%d types, %d unverified) in %.1fs" % (
+    print("Wrote %s/types.json, types.h, report.txt, offset-diff.txt (%d types, %d unverified) in %.1fs" % (
         a.out, len(doc["types"]), unverified, time.time() - t0))
     if sizes:
         ok, bad = score(results)
         print("Check against the Linux binary: %d sizes match, %d differ (see report.txt)" % (ok, bad))
     return 0
+
+
+def write_offset_diff(path, results):
+    """Per class, every member whose offset differs between Windows and Linux."""
+    L = ["# Members whose offset differs between Windows (PDB) and Linux (computed)",
+         "# class: member  windows_offset -> linux_offset  (delta)", ""]
+    n = 0
+    for r in results:
+        u = r.udt
+        if u.incomplete or u.is_union:
+            continue
+        mem = [f for f in r.linux.fields if f.kind == "member"]
+        rows = []
+        for f, m in zip(mem, u.members):
+            if f.offset != m.win_offset and m.bit_len is None:
+                rows.append("    %-40s 0x%-6x -> 0x%-6x (%+d)" % (
+                    m.name, m.win_offset, f.offset, f.offset - m.win_offset))
+        if rows or r.linux.size != u.win_size:
+            n += 1
+            L.append("%s  size 0x%x -> 0x%x%s" % (u.name, u.win_size, r.linux.size,
+                     "" if r.msvc_ok else "  [unverified]"))
+            L.extend(rows)
+    L.insert(2, "# %d classes" % n)
+    with open(path, "w") as f:
+        f.write("\n".join(L) + "\n")
 
 
 def write_report(path, meta, results, sizes, ts, model):
