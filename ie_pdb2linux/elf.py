@@ -196,7 +196,9 @@ class LinuxBinary:
         """Find 'mov $SIZE,%edi; call operator new' followed by either a call
         to Class::Class or (inlined constructor) a store of Class's vtable.
 
-        Returns {class_name: set(sizes)}."""
+        Returns {class_name: {size: "vtable"|"ctor"}}. A vtable store is
+        exact; a constructor call may be the base part of a derived class
+        whose own constructor was inlined, so it can show a larger size."""
         news = self._plt_targets({"_Znwm", "_ZnwmRKSt9nothrow_t"})
         vpoints = self.vtable_points()
         ctor_addr = {}
@@ -219,12 +221,9 @@ class LinuxBinary:
             tgt = base + i + 5 + rel
             if tgt in news:
                 size = None
-                # mov $imm32,%edi (bf imm32) shortly before the call
-                for back in range(5, 40):
-                    j = i - back
-                    if j >= 0 and code[j] == 0xBF:
-                        size = struct.unpack_from("<I", code, j + 1)[0]
-                        break
+                # mov $imm32,%edi (bf imm32) right before the call
+                if i >= 5 and code[i - 5] == 0xBF:
+                    size = struct.unpack_from("<I", code, i - 4)[0]
                 if size:
                     end = i + 5
                     for k in range(end, min(end + 80, n - 7)):
@@ -232,14 +231,20 @@ class LinuxBinary:
                                 (code[k + 2] & 0xC7) == 0x05:
                             (d32,) = struct.unpack_from("<i", code, k + 3)
                             t3 = base + k + 7 + d32
+                            # must be stored at offset 0 of the new object:
+                            # mov %reg,(%rax) right after the lea
                             if t3 in vpoints:
-                                found.setdefault(vpoints[t3], set()).add(size)
-                                break
+                                reg = ((code[k + 2] >> 3) & 7) | (8 if code[k] == 0x4C else 0)
+                                rex = 0x4C if reg >= 8 else 0x48
+                                store = bytes((rex, 0x89, (reg & 7) << 3))   # mov %reg,(%rax)
+                                if code.find(store, k + 7, k + 7 + 48) >= 0:
+                                    found.setdefault(vpoints[t3], {}).setdefault(size, "vtable")
+                                    break
                         if code[k] == 0xE8:
                             (r2,) = struct.unpack_from("<i", code, k + 1)
                             t2 = base + k + 5 + r2
                             if t2 in ctor_addr:
-                                found.setdefault(ctor_addr[t2], set()).add(size)
+                                found.setdefault(ctor_addr[t2], {}).setdefault(size, "ctor")
                                 break
                             if t2 in news:
                                 break

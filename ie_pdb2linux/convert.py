@@ -82,7 +82,7 @@ class Converter:
         issue = None
         for pack in (None, 8, 4, 2, 1):
             self.msvc.packs[u] = pack
-            self.msvc.cache.pop(id(u), None)
+            self.msvc.cache.pop(u, None)
             lay = self.msvc.layout(u)
             issue = compare_msvc(u, lay)
             if issue is None:
@@ -93,13 +93,13 @@ class Converter:
                 for fa in (16, 32, 64, 128, 256):
                     if u.win_size % fa == 0 and u.win_size - lay.size < fa:
                         self.msvc.forced_align[u] = fa
-                        self.msvc.cache.pop(id(u), None)
+                        self.msvc.cache.pop(u, None)
                         lay2 = self.msvc.layout(u)
                         if compare_msvc(u, lay2) is None:
                             r.pack, r.forced_align, issue = pack, fa, None
                             break
                         del self.msvc.forced_align[u]
-                        self.msvc.cache.pop(id(u), None)
+                        self.msvc.cache.pop(u, None)
                 if issue is None:
                     break
         if issue is not None:
@@ -109,7 +109,7 @@ class Converter:
                 r.pack = self.msvc.packs.get(u)
         if issue is not None:
             self.msvc.packs[u] = None
-            self.msvc.cache.pop(id(u), None)
+            self.msvc.cache.pop(u, None)
             r.msvc_issue = issue
         else:
             r.msvc_ok = True
@@ -120,7 +120,7 @@ class Converter:
         # keep the MSVC size consistent with the PDB for parents
         if r.msvc_issue:
             self.msvc.size_override[u] = u.win_size
-        self.msvc.cache.pop(id(u), None)
+        self.msvc.cache.pop(u, None)
         return r
 
     def _fix_member_alignment(self, u):
@@ -128,7 +128,7 @@ class Converter:
         size does not reveal: raise its alignment until the parent matches."""
         self.msvc.packs[u] = None
         for _ in range(8):
-            self.msvc.cache.pop(id(u), None)
+            self.msvc.cache.pop(u, None)
             lay = self.msvc.layout(u)
             if compare_msvc(u, lay) is None:
                 return "ok"

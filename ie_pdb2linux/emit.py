@@ -170,10 +170,13 @@ class Emitter:
                 notes.append("explicit alignment %d" % r.forced_align)
             ls = self.linux_sizes.get(u.name.replace(" ", ""))
             if ls:
+                from .cli import classify, fmt_seen
                 entry["binary_sizes"] = sorted(ls)
-                if lay.size not in ls:
-                    notes.append("MISMATCH: Linux binary allocates %s bytes" %
-                                 "/".join(map(str, sorted(ls))))
+                c = classify(lay.size, ls)
+                if c == "diff":
+                    notes.append("MISMATCH: Linux binary allocates %s bytes" % fmt_seen(ls))
+                elif c == "larger":
+                    notes.append("binary allocates %s (derived class?)" % fmt_seen(ls))
             if notes:
                 entry["notes"] = notes
             types.append(entry)

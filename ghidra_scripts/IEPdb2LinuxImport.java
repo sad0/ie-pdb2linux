@@ -153,8 +153,10 @@ public class IEPdb2LinuxImport extends GhidraScript {
             if (c instanceof Structure) {
                 Structure s = (Structure) c;
                 s.deleteAll();
-                if (s.getLength() < num(t.get("size"))) {
-                    s.growStructure(num(t.get("size")) - s.getLength());
+                // an empty structure reports length 1 in Ghidra
+                int cur = s.isZeroLength() ? 0 : s.getLength();
+                if (cur < num(t.get("size"))) {
+                    s.growStructure(num(t.get("size")) - cur);
                 }
             }
             for (Object fo : arr(t.get("fields"))) {
@@ -166,6 +168,10 @@ public class IEPdb2LinuxImport extends GhidraScript {
                     warnings++;
                     printerr(name + "." + str(fld.get("name")) + ": " + ex.getMessage());
                 }
+            }
+            if (c instanceof Structure && c.getLength() != num(t.get("size"))) {
+                warnings++;
+                printerr(name + ": size " + c.getLength() + " != " + num(t.get("size")));
             }
             if (c instanceof Union && c.getLength() < num(t.get("size"))) {
                 int pad = num(t.get("size"));
@@ -210,8 +216,9 @@ public class IEPdb2LinuxImport extends GhidraScript {
     private void fillVtable(Structure s, Map<String, Object> v) {
         s.deleteAll();
         List<Object> slots = arr(v.get("slots"));
-        if (s.getLength() < 8 * slots.size()) {
-            s.growStructure(8 * slots.size() - s.getLength());
+        int cur = s.isZeroLength() ? 0 : s.getLength();
+        if (cur < 8 * slots.size()) {
+            s.growStructure(8 * slots.size() - cur);
         }
         int i = 0;
         for (Object o : slots) {

@@ -24,6 +24,23 @@ from .convert import Converter
 from .emit import Emitter, write_header
 
 
+def classify(computed, seen):
+    """seen: {size: "vtable"|"ctor"} from the binary.
+    ok: computed size observed. larger: only larger sizes, all from
+    constructor calls (likely a derived class with an inlined constructor
+    calling this base constructor). diff: anything else."""
+    if computed in seen:
+        return "ok"
+    if all(k == "ctor" and sz > computed for sz, k in seen.items()):
+        return "larger"
+    return "diff"
+
+
+def fmt_seen(seen):
+    return ", ".join("%d%s" % (sz, "" if k == "vtable" else " (ctor call)")
+                     for sz, k in sorted(seen.items()))
+
+
 def build_id(elf):
     sec = elf.by_name.get(".note.gnu.build-id")
     if sec is None:
@@ -79,9 +96,10 @@ def main(argv=None):
         for r in results:
             s = sizes.get(r.udt.name.replace(" ", "")) if sizes else None
             if s:
-                if r.linux.size in s:
+                c = classify(r.linux.size, s)
+                if c == "ok":
                     ok += 1
-                else:
+                elif c == "diff":
                     bad += 1
         return ok, bad
 
@@ -176,17 +194,22 @@ def write_report(path, meta, results, sizes, ts, model):
         L.append("  %s: %s" % (r.udt.name, r.msvc_issue))
     L.append("")
     if sizes:
-        ok, diff = [], []
+        groups = {"ok": [], "diff": [], "larger": []}
         for r in results:
             s = sizes.get(r.udt.name.replace(" ", ""))
             if s:
-                (ok if r.linux.size in s else diff).append((r, s))
-        L.append("Linux binary check (sizes passed to operator new): %d match, %d differ" % (
-            len(ok), len(diff)))
-        for r, s in diff:
-            L.append("  DIFF %s: computed %d (0x%x), binary %s, Windows %d" % (
-                r.udt.name, r.linux.size, r.linux.size, sorted(s), r.udt.win_size))
-        for r, s in ok:
+                groups[classify(r.linux.size, s)].append((r, s))
+        L.append("Linux binary check (sizes passed to operator new): %d match, %d differ, "
+                 "%d only seen larger through a constructor call" % (
+                     len(groups["ok"]), len(groups["diff"]), len(groups["larger"])))
+        for r, s in groups["diff"]:
+            L.append("  DIFF %s: computed %d (0x%x), binary %s, Windows %d%s" % (
+                r.udt.name, r.linux.size, r.linux.size, fmt_seen(s), r.udt.win_size,
+                "" if r.msvc_ok else " [unverified]"))
+        for r, s in groups["larger"]:
+            L.append("  larger? %s: computed %d, binary %s (a derived class whose constructor "
+                     "was inlined, or Linux-only members)" % (r.udt.name, r.linux.size, fmt_seen(s)))
+        for r, s in groups["ok"]:
             L.append("  ok   %s: %d" % (r.udt.name, r.linux.size))
         L.append("")
     changed = [r for r in results if not r.udt.incomplete and r.linux.size != r.udt.win_size]

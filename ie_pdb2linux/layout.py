@@ -98,7 +98,7 @@ class Abi:
         return lay.size, lay.align
 
     def layout(self, t):
-        lay = self.cache.get(id(t))
+        lay = self.cache.get(t)
         if lay is not None:
             return lay
         if isinstance(t, Prim):
@@ -124,11 +124,11 @@ class Abi:
         elif isinstance(t, Func):
             lay = Layout(0, 1)
         elif isinstance(t, Udt):
-            self.cache[id(t)] = Layout(t.win_size, 1)  # guard against cycles
+            self.cache[t] = Layout(t.win_size, 1)  # guard against cycles
             lay = self.layout_udt(t)
         else:
             lay = Layout(0, 1)
-        self.cache[id(t)] = lay
+        self.cache[t] = lay
         return lay
 
     def size_of(self, t):
@@ -155,7 +155,7 @@ class Abi:
             return not t.ref
         if not isinstance(t, Udt):
             return True
-        key = ("pod", id(t))
+        key = ("pod", t)
         if key in self.cache:
             return self.cache[key]
         self.cache[key] = True
@@ -211,17 +211,22 @@ class Abi:
         return min(a, pack) if pack else a
 
     def _union(self, u, pack):
-        size, align, fields = 0, 1, []
-        for m in u.members:
-            s, a = self.size_align(m.type)
-            a = min(a, pack) if pack else a
-            if m.bit_len is not None:
-                fields.append(Field("member", m.name, m.type, 0, s, 0, m.bit_len))
-            else:
-                fields.append(Field("member", m.name, m.type, 0, s))
-            size, align = max(size, s), max(align, a)
-        size = align_up(max(size, 1), align)
-        return Layout(size, align, fields=fields)
+        fields = []
+        alts = split_alternatives(u.members, 0)
+        gsize, galign = self._group(alts, fields, 0, pack, not self.msvc and False or self.msvc)
+        size = align_up(max(gsize, 1), galign)
+        return Layout(size, galign, fields=fields)
+
+    def _group(self, alts, fields, start, pack, msvc):
+        """Lay out the alternatives of an (anonymous) union starting at
+        `start`. Each alternative is a sequence (an anonymous struct when it
+        has several members). Returns (size, align) of the union."""
+        gsize, galign = 0, 1
+        for alt in alts:
+            end, a = self._seq(group_members(alt), fields, start, 1, pack, msvc)
+            gsize = max(gsize, end - start)
+            galign = max(galign, a)
+        return gsize, galign
 
     # -- Microsoft --
     def _msvc(self, u, pack):
@@ -340,10 +345,27 @@ class Abi:
 
     # -- data members (shared, with ABI-specific bit-field rules) --
     def _members(self, u, fields, size, align, pack, msvc):
+        return self._seq(group_members(u.members), fields, size, align, pack, msvc)
+
+    def _seq(self, items, fields, size, align, pack, msvc):
         bit_end = None      # end (in bits) of the current bit-field run
         unit_start = unit_size = None  # MSVC: current storage unit (bytes)
         unit_prim = None
-        for m in u.members:
+        for m in items:
+            if isinstance(m, list):     # anonymous union: list of alternatives
+                if bit_end is not None and not msvc:
+                    size = (bit_end + 7) // 8
+                bit_end = None
+                unit_start = None
+                ga = 1
+                for alt in m:
+                    for x in alt:
+                        ga = max(ga, self._member_align(x.type, pack))
+                start = align_up(size, ga)
+                gsize, galign = self._group(m, fields, start, pack, msvc)
+                size = start + align_up(gsize, galign)
+                align = max(align, galign)
+                continue
             s, natural_a = self.size_align(m.type)
             a = min(natural_a, pack) if pack else natural_a
             if m.bit_len is not None:
@@ -392,6 +414,74 @@ class Abi:
         if bit_end is not None and not msvc:
             size = (bit_end + 7) // 8
         return size, align
+
+
+def _win_size(m):
+    return MSVC_REF.size_of(m.type)
+
+
+def _bit_cont(m, prev):
+    """m continues the bit-field storage unit of prev (same PDB offset)."""
+    return (m.bit_len is not None and prev is not None and prev.bit_len is not None
+            and m.win_offset == prev.win_offset)
+
+
+def split_alternatives(members, start):
+    """Split union members into alternatives: a member at the union's start
+    offset opens a new alternative; members further in continue the
+    previous one (they belong to an anonymous struct)."""
+    alts = []
+    prev = None
+    for m in members:
+        if not alts or (m.win_offset <= start and not _bit_cont(m, prev)):
+            alts.append([m])
+        else:
+            alts[-1].append(m)
+        prev = m
+    return alts
+
+
+def group_members(members):
+    """Find anonymous unions inside a struct from the PDB offsets: a member
+    whose offset goes back into the space of earlier members starts another
+    alternative of an anonymous union. Returns a list whose items are
+    members or lists of alternatives."""
+    items = []
+    i, n = 0, len(members)
+    while i < n:
+        m = members[i]
+        start = m.win_offset
+        end = start + max(_win_size(m), 1)
+        alts = [[m]]
+        j = i + 1
+        while j < n:
+            mj, prev = members[j], members[j - 1]
+            if _bit_cont(mj, prev):
+                alts[-1].append(mj)
+            elif mj.win_offset == start:
+                alts.append([mj])
+            elif start < mj.win_offset < end and len(alts) > 1:
+                alts[-1].append(mj)
+            elif start < mj.win_offset < end and mj.win_offset < prev.win_offset:
+                alts[-1].append(mj)
+            else:
+                # does a later member come back to `start`? then mj is part
+                # of the first alternative (an anonymous struct)
+                back = next((k for k in range(j, n) if members[k].win_offset == start
+                             and not _bit_cont(members[k], members[k - 1])), None)
+                if back is not None and len(alts) == 1 and \
+                        all(members[k].win_offset > start for k in range(j, back)):
+                    alts[-1].append(mj)
+                else:
+                    break
+            end = max(end, mj.win_offset + max(_win_size(mj), 1))
+            j += 1
+        if len(alts) == 1:
+            items.extend(alts[0])
+        else:
+            items.append(alts)
+        i = j
+    return items
 
 
 class _MsvcRef:
