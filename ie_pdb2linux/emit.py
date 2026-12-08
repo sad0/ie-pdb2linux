@@ -117,6 +117,76 @@ class Emitter:
         memo[id(u)] = slots
         return slots
 
+    # ---- anonymous unions -------------------------------------------
+    # Ghidra structures cannot hold overlapping fields, so the members of an
+    # anonymous union (flattened in the PDB) are folded back into synthetic
+    # types named "<Class>::anon_union_<off>" / "...::anon_struct_<n>".
+    @staticmethod
+    def _end(f):
+        if "bits" in f:
+            return f["off"] + (f["bit_off"] + f["bits"] + 7) // 8
+        return f["off"] + max(f["size"], 1)
+
+    def _fold(self, owner, fields, depth, base, types):
+        """Struct fields at nesting `depth`; offsets made relative to base."""
+        out = []
+        i, n = 0, len(fields)
+        while i < n:
+            f = fields[i]
+            g = f.get("_grp", ())
+            if len(g) <= depth:
+                d = dict(f, off=f["off"] - base)
+                d.pop("_grp", None)
+                out.append(d)
+                i += 1
+                continue
+            gid = g[depth][0]
+            j = i
+            while j < n and len(fields[j].get("_grp", ())) > depth and \
+                    fields[j]["_grp"][depth][0] == gid:
+                j += 1
+            group = fields[i:j]
+            start = min(x["off"] for x in group)
+            uname = "%s::anon_union_%x" % (owner, start - base)
+            members = self._fold_alts(uname, group, depth, start, types)
+            usize = max(self._end(x) for x in group) - start
+            types.append({"name": uname, "cpp_name": uname, "kind": "union", "size": usize,
+                          "align": 1, "fields": members, "synthetic": True})
+            out.append({"name": "anon_union_%x" % (start - base), "off": start - base,
+                        "size": usize, "type": {"k": "udt", "n": uname, "union": True}})
+            i = j
+        return out
+
+    def _fold_alts(self, owner, fields, depth, start, types):
+        """Union members: one per alternative of the group at `depth`."""
+        alts = {}
+        order = []
+        for f in fields:
+            g = f.get("_grp", ())
+            k = g[depth][1] if len(g) > depth else len(order)
+            if k not in alts:
+                alts[k] = []
+                order.append(k)
+            alts[k].append(f)
+        out = []
+        for k in order:
+            alt = alts[k]
+            single = len(alt) == 1 and len(alt[0].get("_grp", ())) <= depth + 1 \
+                and alt[0]["off"] == start
+            if single:
+                d = dict(alt[0], off=0)
+                d.pop("_grp", None)
+                out.append(d)
+                continue
+            sname = "%s::anon_struct_%d" % (owner, k)
+            sfields = self._fold(sname, alt, depth + 1, start, types)
+            ssize = max(self._end(x) for x in alt) - start
+            types.append({"name": sname, "cpp_name": sname, "kind": "struct", "size": ssize,
+                          "align": 1, "fields": sfields, "synthetic": True})
+            out.append({"name": "anon_struct_%d" % k, "off": 0, "size": ssize,
+                        "type": {"k": "udt", "n": sname}})
+        return out
+
     def _short(self, sym):
         short = _method_name(self.vt_dem.get(sym, sym))
         if short == "dtor":
@@ -157,7 +227,13 @@ class Emitter:
                     if f.bit_len is not None:
                         d["bit_off"] = f.bit_offset - f.offset * 8
                         d["bits"] = f.bit_len
+                    if f.grp:
+                        d["_grp"] = f.grp
                     fields.append(d)
+            if u.is_union:
+                fields = self._fold_alts(name, fields, 0, 0, types)
+            else:
+                fields = self._fold(name, fields, 0, 0, types)
             entry = {"name": name, "cpp_name": u.name, "kind": "union" if u.is_union else "struct",
                      "size": lay.size, "align": lay.align, "fields": fields,
                      "windows_size": u.win_size}

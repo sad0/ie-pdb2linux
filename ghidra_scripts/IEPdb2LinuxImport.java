@@ -77,6 +77,18 @@ public class IEPdb2LinuxImport extends GhidraScript {
                 comp.getFieldName() + " : " + comp.getDataType().getDisplayName() +
                 " (" + comp.getLength() + ")");
         }
+        // a few member functions, to see which type their 'this' has
+        int shown = 0;
+        FunctionIterator it = currentProgram.getFunctionManager().getFunctions(true);
+        while (it.hasNext() && shown < 4) {
+            Function fn = it.next();
+            Namespace ns = fn.getParentNamespace();
+            if (ns != null && name.equals(ns.getName(true)) && fn.getParameterCount() > 0) {
+                println("CHECK   fn " + fn.getPrototypeString(false, false) + "  [" +
+                    fn.getCallingConventionName() + "]");
+                shown++;
+            }
+        }
     }
 
     // ------------------------------------------------------------- import

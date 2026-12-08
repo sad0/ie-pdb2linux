@@ -31,11 +31,12 @@ def align_up(x, a):
 
 
 class Field:
-    __slots__ = ("kind", "name", "type", "offset", "bit_offset", "bit_len", "size")
+    __slots__ = ("kind", "name", "type", "offset", "bit_offset", "bit_len", "size", "grp")
 
     def __init__(self, kind, name, type_, offset, size, bit_offset=None, bit_len=None):
         self.kind, self.name, self.type, self.offset, self.size = kind, name, type_, offset, size
         self.bit_offset, self.bit_len = bit_offset, bit_len
+        self.grp = ()   # ((group id, alternative index), ...) for anonymous unions
 
     def __repr__(self):
         b = "" if self.bit_len is None else ":%d@%d" % (self.bit_len, self.bit_offset)
@@ -227,8 +228,12 @@ class Abi:
         `start`. Each alternative is a sequence (an anonymous struct when it
         has several members). Returns (size, align) of the union."""
         gsize, galign = 0, 1
-        for alt in alts:
+        gid = len(fields)
+        for k, alt in enumerate(alts):
+            n0 = len(fields)
             end, a = self._seq(group_members(alt), fields, start, 1, pack, msvc)
+            for f in fields[n0:]:
+                f.grp = ((gid, k),) + f.grp
             gsize = max(gsize, end - start)
             galign = max(galign, a)
         return gsize, galign
