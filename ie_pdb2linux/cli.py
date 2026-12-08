@@ -148,7 +148,8 @@ def main(argv=None):
     write_header(doc, os.path.join(a.out, "types.h"))
     write_report(os.path.join(a.out, "report.txt"), meta, results, sizes, ts, model)
     write_offset_diff(os.path.join(a.out, "offset-diff.txt"), results)
-    unverified = sum(1 for r in results if not r.msvc_ok and not r.udt.incomplete)
+    unverified = sum(1 for r in results if not r.msvc_ok and not r.udt.incomplete
+                     and not r.udt.name.startswith("$"))
     print("Wrote %s/types.json, types.h, report.txt, offset-diff.txt (%d types, %d unverified) in %.1fs" % (
         a.out, len(doc["types"]), unverified, time.time() - t0))
     if sizes:

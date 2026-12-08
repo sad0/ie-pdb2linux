@@ -105,6 +105,20 @@ field points to it.
 * Only the sizes of classes allocated with `operator new` can be checked
   against the binary; member offsets inside them follow from the ABI rules.
 
+## Results on BG2EE 2.7.3
+
+With the official `BaldurII.pdb` and the retail Linux `BaldursGateII`
+(build-id `4247821a…`, the same build as the debug zip):
+
+* 8,609 classes/structs/unions read in about 3 seconds; the MSVC model
+  reproduces the PDB for all but 43 of them (Windows SDK, Steamworks and a
+  few library types);
+* all 330 class sizes that can be read from the binary match
+  (`long` detected as 4 bytes: the engine's Win32 integer types stay 32-bit);
+* e.g. `CDerivedStats` 0xca8 → 0xca0, `CGameSprite` 0x5388 → 0x5370;
+* Ghidra 12.2: 11,513 types imported with no warning, and member functions
+  get the right `this` type.
+
 ## Tests
 
 ```sh
