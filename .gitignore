@@ -4,3 +4,5 @@ __pycache__/
 *.pdb
 *.exe
 *.obj
+# test fixtures are built from this project's own sources
+!tests/fixtures/*.pdb
