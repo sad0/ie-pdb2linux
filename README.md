@@ -99,6 +99,9 @@ field points to it.
 * Code that differs between the Windows and Linux builds (`#ifdef _WIN32`,
   Windows-only members, platform types) is not visible in the Windows PDB.
   The binary check is there to catch it: read `report.txt`.
+* Third-party SDK structures can use different packing per platform
+  (Steamworks callbacks are packed differently on Windows and Linux); those
+  come out as *unverified* or follow the Windows packing.
 * Only the sizes of classes allocated with `operator new` can be checked
   against the binary; member offsets inside them follow from the ABI rules.
 
